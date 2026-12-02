@@ -1,0 +1,12 @@
+Benchmark MNIST F32 : ARM vs hybride, 20 repetitions
+CPU=666666687 Hz, diviseur compteur=1
+ARM total : moyenne=31260 us, min=31181 us, max=31321 us
+Hybride total : moyenne=276767 us, min=276744 us, max=276816 us
+Rapport ARM / hybride : 0.11 x
+Detail hybride : 5 repetitions instrumentees
+Hybride instrumente : 276909 us/inference
+Chargement BRAM : 261771 us/inference
+Commande + attente DONE : 14628 us/inference
+Lecture resultats : 407 us/inference
+Reste du temps hybride : 102 us/inference
+PASS benchmark MNIST : scores et groupes valides
