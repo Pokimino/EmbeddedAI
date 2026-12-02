@@ -1,4 +1,12 @@
-# Analyse technique — du modèle à l'implémentation
+# Analyse technique
+
+## Du CNN du cours au MLP embarqué
+
+STM32Cube.AI a généré le code du CNN Keras du cours, puis celui du MLP
+TFLite. Les deux réseaux ont des architectures et des besoins mémoire
+différents. Le log UART à 97/100 provient du MLP compressé avec Cube.AI,
+évalué avec les pixels dans `[0, 1]`. Le passage à AIfES conserve ce MLP
+et rétablit le centrage du notebook d’entraînement. [Rapports et protocole Cube.AI](stm32-cubeai.md)
 
 ## Pourquoi deux formats numériques
 
@@ -18,12 +26,11 @@ l'architecture matérielle de ceux de la quantification.
 
 Sur les 10 000 images évaluées **sur PC**, le F32 centré classe correctement
 9 780 images et le Q7 en classe 9 783. Les deux variantes prédisent la même
-classe pour 9 962 images. Le Q7 ne gagne que trois classifications nettes
-sur ce lot, et les scores individuels peuvent changer davantage que ce
-que suggère la précision globale. Ce lot ne suffit pas à conclure que
-le Q7 est intrinsèquement meilleur. Le même rapport donne 8 994 bonnes
-classifications en F32 avec des entrées non centrées. Cet écart
-montre pourquoi il faut comparer les formats avec **le même prétraitement**.
+classe pour 9 962 images. Trois classifications de différence sur ce lot
+illustrent la proximité de l’exactitude globale malgré des écarts possibles
+sur les scores individuels. Le F32 avec des entrées non centrées donne
+8 994 bonnes classifications. Le centrage est donc essentiel pour comparer
+les formats sous les mêmes conditions.
 Sur STM32, le test UART a porté sur les 100 premières images, avec
 100 bonnes classes et une égalité des scores Q7 avec la référence C sur PC.
 [Résultats sur PC](../aifes_artifacts/numerical_validation.json)
@@ -51,9 +58,10 @@ la succession des couches et applique les ReLU et la softmax d'AIfES.
 | Premier MNIST hybride sur carte | Classe 7 dans les deux modes, 122/122 groupes FPGA terminés, écart maximal affiché à 0 millionième sur les dix scores. Une seule image. |
 | MNIST hybride par Python et UART | 100 bonnes classes sur les 100 premières images, comme la référence F32 sur PC pour le même lot. Ce test vérifie les classes renvoyées par la carte. |
 
-Le rapport UART du 30 novembre 2026 couvre les indices MNIST 0 à 99.
-La référence F32 sur PC reconnaît aussi 975 des 1 000 premières images
-et 9 780 des 10 000. Le résultat sur 100 images dépend donc du lot choisi.
+L’essai UART du 30 novembre 2026 couvre les indices MNIST 0 à 99.
+Son JSON d’origine reste à joindre. La référence F32 sur PC reconnaît
+975 des 1 000 premières images et 9 780 des 10 000. Le résultat sur 100
+images dépend donc du lot choisi.
 
 La version séquentielle réutilise un multiplicateur et un additionneur
 pour toutes les sorties. Le test XSim `784 → 512` avec des poids
@@ -97,17 +105,17 @@ zéros et le moteur lit les mots de poids sur un port 32 bits.
 | 64 → 10 | 640 | 2 | 4 672 |
 | **Total par image** | **574 080** | **122** | **2 588 992** |
 
-Le volume est une **estimation de trafic logiciel**, calculée avec
-`4 × (8 + 9 × n_in) × ceil(n_out / 8)` par couche. Il ne mesure
-ni le trafic AXI effectif ni sa durée. Il exclut les lectures des
-résultats et les accès aux registres de commande et de statut.
+Le volume est la charge utile calculée à partir des 647 248 écritures
+de mots du pilote, avec `4 × (8 + 9 × n_in) × ceil(n_out / 8)` octets
+par couche. Elle correspond aux écritures du tampon. Les transactions
+de contrôle, les résultats et le protocole AXI s’y ajoutent.
 
 ## Comparaison ARM seul et ARM + FPGA sur la ZedBoard
 
 Un même exécutable Vitis alterne entre les deux chemins F32 sur la
 première image MNIST (classe 7). Après une inférence de chauffe par mode,
 il mesure 20 inférences par mode au compteur global du Cortex-A9
-(CPU 666 666 687 Hz, diviseur du compteur 1). La mesure couvre
+(CPU 666 666 687 Hz, diviseur du compteur 1, compilation `-O2`). La mesure couvre
 l'inférence complète, hors initialisation et UART. Le programme vérifie
 les 122 groupes du chemin hybride, la classe et l'écart des dix scores
 avec une tolérance absolue de 0,0001.
@@ -142,4 +150,10 @@ ses produits et ses sommes. À chargement identique, même supprimer
 toute la phase commande et attente économiserait environ 5,3 %.
 Réorganiser les données pour un transfert en rafale, par exemple avec
 DMA, ou réutiliser les données présentes dans la BRAM vise directement
-le poste dominant. Les gains de ces pistes restent à mesurer.
+le poste dominant. À calcul et lecture constants, il resterait environ
+16 ms pour charger les données avant d’atteindre la latence ARM. Avec
+la même charge utile, ce seuil correspond à environ 161 Mo/s pour
+l’ensemble de la préparation et du transfert. Le débit observé pour
+cette boucle est d’environ 9,9 Mo/s, lecture et préparation des poids
+comprises. Le chronométrage du transfert seul demanderait une mesure
+séparée.

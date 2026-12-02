@@ -1,93 +1,110 @@
-import serial
+"""Tester le firmware historique STM32Cube.AI sur USART2 à 115200 bauds."""
+
+import argparse
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+
 import numpy as np
-
-PORT = "/dev/cu.usbmodem1203"
-
-
-def synchronise_UART(serial_port):
-    """
-    Synchronizes the UART communication by sending a byte and waiting for a response.
-
-    Args:
-        serial_port (serial.Serial): The serial port object to use for communication.
-
-    Returns:
-        None
-    """
-    while (1):
-        serial_port.write(b"\xAB")
-        ret = serial_port.read(1)
-        if (ret == b"\xCD"):
-            serial_port.read(1)
-            break
+import serial
 
 
-def send_inputs_to_STM32(inputs, serial_port):
-    """
-    Sends a numpy array of inputs to the STM32 microcontroller via a serial port.
-
-    Args:
-        inputs (numpy.ndarray): The inputs to send to the STM32.
-        serial_port (serial.Serial): The serial port to use for communication.
-
-    Returns:
-        None
-    """
-    inputs = inputs.astype(np.float32)
-    buffer = b""
-    for x in inputs:
-        buffer += x.tobytes()
-    serial_port.write(buffer)
+REQUEST = b"\xab\x00"
+ACKNOWLEDGEMENT = b"\xcd\x00"
+PIXELS = 784
+CLASSES = 10
 
 
-def read_output_from_STM32(serial_port):
-    """
-    Reads 10 bytes from the given serial port and returns a list of float values obtained by dividing each byte by 255.
-
-    Args:
-    serial_port: A serial port object.
-
-    Returns:
-    A list of float values obtained by dividing each byte by 255.
-    """
-    output = serial_port.read(10)
-
-    float_values = [int(out)/255 for out in output]
-    return float_values
+def write_exact(port, payload):
+    if port.write(payload) != len(payload):
+        raise RuntimeError("Écriture UART incomplète.")
 
 
-def evaluate_model_on_STM32(iterations, serial_port):
-    """
-    Evaluates the accuracy of a machine learning model on an STM32 device.
-
-    Args:
-        iterations (int): The number of iterations to run the evaluation for.
-        serial_port (Serial): The serial port object used to communicate with the STM32 device.
-
-    Returns:
-        float: The accuracy of the model, as a percentage.
-    """
-    accuracy = 0
-    for i in range(iterations):
-        print(f"----- Iteration {i+1} -----")
-        send_inputs_to_STM32(X_test[i], serial_port)
-        output = read_output_from_STM32(serial_port)
-        if (np.argmax(output) == np.argmax(Y_test[i])):
-            accuracy += 1 / iterations
-        print(f"   Expected output: {Y_test[i]}")
-        print(f"   Received output: {output}")
-        print(f"----------------------- Accuracy: {accuracy:.2f}\n")
-    return accuracy
+def synchronize_uart(port):
+    for _ in range(5):
+        # Le firmware Cube.AI reçoit deux octets avant de tester le premier.
+        write_exact(port, REQUEST)
+        reply = port.read(len(ACKNOWLEDGEMENT))
+        if reply == ACKNOWLEDGEMENT:
+            return
+        if reply:
+            raise RuntimeError(
+                f"Réponse UART {reply!r}. Le firmware STM32Cube.AI historique est attendu."
+            )
+    raise TimeoutError("Aucune réponse du STM32. Vérifie le port et relance le firmware.")
 
 
-if __name__ == '__main__':
-    X_test = np.load("./MNIST_xtest_NN_C2_16_10.npy")
-    Y_test = np.load("./MNIST_ytest_NN_C2_16_10.npy")
+def evaluate(port, images, labels):
+    rows = []
+    correct = 0
+    for i, (image, label) in enumerate(zip(images, labels)):
+        write_exact(port, image.tobytes())
+        reply = port.read(CLASSES)
+        if len(reply) != CLASSES:
+            raise TimeoutError(f"Image {i} : {len(reply)}/{CLASSES} scores reçus.")
+        predicted = int(np.frombuffer(reply, dtype=np.uint8).argmax())
+        label = int(label)
+        correct += int(predicted == label)
+        rows.append({
+            "index": i,
+            "expected": label,
+            "predicted": predicted,
+            "scores_u8": list(reply),
+        })
+        print(f"{i + 1:3d}/{len(images)} attendu={label} prédit={predicted} "
+              f"accuracy={correct / (i + 1):.2%}", flush=True)
+    return rows, correct
 
-    with serial.Serial(PORT, 115200, timeout=1) as ser:
-        print("Synchronising...")
-        synchronise_UART(ser)
-        print("Synchronised")
 
-        print("Evaluating model on STM32...")
-        error = evaluate_model_on_STM32(100, ser)
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", default="/dev/cu.usbmodem1203", help="Port série ST-LINK.")
+    parser.add_argument("--count", type=int, default=100)
+    parser.add_argument("--x", default="MNIST_xtest_NN_C2_16_10.npy")
+    parser.add_argument("--y", default="MNIST_ytest_NN_C2_16_10.npy")
+    parser.add_argument("--model", choices=("cnn", "mlp"), default="mlp",
+                        help="Modèle déclaré du firmware chargé.")
+    parser.add_argument("--firmware-ref", help="Révision Git déclarée du firmware chargé.")
+    parser.add_argument("--report", type=Path)
+    args = parser.parse_args()
+
+    images = np.load(args.x, mmap_mode="r", allow_pickle=False)
+    labels = np.load(args.y, mmap_mode="r", allow_pickle=False)
+    if (images.ndim < 2 or np.prod(images.shape[1:]) != PIXELS
+            or labels.shape != (len(images), CLASSES)):
+        parser.error("Jeu de test attendu : 784 pixels et un label one-hot par image.")
+    if not 1 <= args.count <= len(images):
+        parser.error(f"--count doit être compris entre 1 et {len(images)}.")
+    images = images[:args.count].reshape(args.count, PIXELS).astype("<f4")
+    if not np.isfinite(images).all() or images.min() < 0 or images.max() > 1:
+        parser.error("Les pixels du fichier .npy doivent déjà être normalisés à [0,1].")
+    labels = labels[:args.count].argmax(axis=1)
+
+    try:
+        with serial.Serial(args.port, 115200, timeout=1, write_timeout=10) as port:
+            port.reset_input_buffer()
+            synchronize_uart(port)
+            rows, correct = evaluate(port, images, labels)
+    except (RuntimeError, OSError) as exc:
+        parser.exit(1, f"Test STM32Cube.AI interrompu : {exc}\n")
+
+    date = datetime.now(timezone.utc)
+    report = args.report or Path(f"test-cubeai-{args.model}-{date:%Y%m%dT%H%M%SZ}.json")
+    report.write_text(json.dumps({
+        "utc": date.isoformat(),
+        "backend": "STM32Cube.AI",
+        "model_declared": args.model,
+        "firmware_ref_declared": args.firmware_ref,
+        "samples": len(rows),
+        "correct": correct,
+        "accuracy": correct / len(rows),
+        "preprocessing": "float32(x_npy), sans centrage",
+        "uart_output": "10 scores uint8",
+        "rows": rows,
+    }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"FINAL : {correct}/{len(rows)} ({correct / len(rows):.2%})")
+    print(f"Rapport : {report}")
+
+
+if __name__ == "__main__":
+    main()

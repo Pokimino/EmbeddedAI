@@ -1,65 +1,38 @@
-# EmbeddedAI — inférence MNIST sur STM32 et Zynq
+# EmbeddedAI — MNIST sur STM32 et ZedBoard
 
-Déploiement du même MLP entraîné sur STM32L4R9 et ZedBoard. Le modèle a cinq
-couches denses `784 → 512 → 256 → 128 → 64 → 10`, quatre ReLU et une softmax.
-Chaque image MNIST est aplatie en 784 valeurs et centrée avec
-`pixel / 255 - 0,5`. Les couches et le modèle entraîné sont conservés lors
-du portage. La version STM32 utilise AIfES Q7 et la référence Zynq
-AIfES F32 sur Cortex-A9.
+Projet d’IA embarquée à Mines Saint-Étienne. J’ai commencé par le CNN du cours dans STM32Cube.AI, puis déployé un MLP sur STM32L4R9. J’ai repris ce MLP en Q7 avec AIfES sur le STM32, puis en F32 sur une ZedBoard pour déporter ses couches denses dans le FPGA.
 
-| Configuration | État de la validation |
+[English](docs/overview-en.md) · [Validation](docs/validation.md) · [Analyse](docs/analyse.md)
+
+## Architecture ARM–FPGA
+
+Sur le Zynq-7020, le Cortex-A9 exécute AIfES, les ReLU et la softmax. Pour les couches denses, le pilote C remplit la BRAM puis lance le calcul. Le même moteur SystemVerilog traite **jusqu’à huit sorties F32 en parallèle** dans chacune des cinq couches.
+
+```mermaid
+flowchart LR
+    PC["PC · images MNIST"] <-->|UART| PS["Cortex-A9 · AIfES"]
+    PS <-->|AXI-Lite · commande et statut| PL["FPGA · moteur dense 8 voies"]
+    PS <-->|AXI BRAM · port A| RAM["BRAM · 32 Kio"]
+    PL <-->|port B| RAM
+```
+
+Le moteur s’appuie sur les IP AMD pour l’addition et la multiplication F32. Le choix du calcul ARM ou FPGA se fait au niveau de la fonction `linear` d’AIfES. [RTL et bancs de simulation](FPGA/vivado/AiEfs/AiEfs.srcs/) · [IP AXI/BRAM](FPGA/vivado/ip_repo/dense_tile_ip_1_0/) · [Pilote C](FPGA/vitis/aifes_arm/src/dense_tile_bram.c)
+
+## Résultats
+
+| Déploiement | Résultat et preuve |
 |---|---|
-| STM32L4R9, AIfES Q7 | 100/100 classifications correctes sur les 100 images testées par UART. Les dix scores Q7 correspondent à la référence C sur PC pour chacune. |
-| ZedBoard, AIfES F32 sur Cortex-A9 | Première image MNIST reconnue sur carte. Référence de latence relevée : 31,276 ms par inférence, moyenne de 100 répétitions de cette image. |
-| ZedBoard, bloc FPGA F32 `2 → 2` piloté par AXI-Lite | Résultats vérifiés sur carte : 3,0 et 5,5. |
-| ZedBoard, AIfES F32 hybride sur ARM et FPGA | Test BRAM validé sur carte (3,0 et 5,5). Sur la première image, les chemins ARM et hybride donnent la classe 7 avec 122 groupes FPGA terminés. Le test UART de l'hybride donne 100/100 bonnes classes sur les 100 premières images MNIST. |
+| STM32Cube.AI, CNN du cours | H5 importé et firmware construit. **96,35 % sur 10 000 images sur PC**. [Génération CNN](EMBEDDED/X-CUBE-AI/App/minst_generate_report.txt) |
+| STM32Cube.AI, MLP compressé | **97/100** classifications sur STM32 par UART. [Log de l’essai sur carte](test-stm32-actuel.log) |
+| AIfES Q7, même MLP sur STM32 | **100/100** sur carte, avec accord exact des dix scores par image avec la référence C. Les paramètres passent de **2,30 Mo en F32 à 0,58 Mo en Q7**. [Rapport UART](test-aifes-20261113T132407Z.json) |
+| AIfES F32, même MLP sur ZedBoard | **31,260 ms ARM seul**, **276,767 ms ARM + FPGA**. Les deux modes traitent la même image, hors UART, sur 20 répétitions chacun. [Benchmark sur carte](docs/benchmark-zedboard.txt) |
 
-Les choix numériques, les décisions d'architecture et la méthode de
-mesure sont détaillés dans [l'analyse technique](docs/analyse.md). La
-[procédure FPGA](docs/reproduction-fpga.md) décrit les fichiers à
-conserver, le câblage et le test Vitis.
+En mode hybride, l’ARM charge la BRAM **122 fois par image**, pour **2,59 Mo d’écritures**. Cette boucle prend **94,5 %** du temps profilé et explique pourquoi l’inférence hybride est plus lente sur ce design. [Détail des mesures](docs/analyse.md#comparaison-arm-seul-et-arm--fpga-sur-la-zedboard)
 
-Sur la ZedBoard, le benchmark de 20 inférences par mode donne **31,260 ms
-sur ARM seul** et **276,767 ms en mode hybride**. L'hybride prend 8,85 fois
-plus de temps. Le chargement de la BRAM représente 94,5 % du temps de
-l'hybride dans la série instrumentée. [Log du benchmark](docs/benchmark-zedboard.txt)
+## Reproduire le projet
 
-## Test STM32
+1. Construire le CNN ou le MLP avec CubeIDE et lancer le test série. [STM32Cube.AI](docs/stm32-cubeai.md)
+2. Flasher le firmware Q7 ou refaire les vérifications sur PC. [AIfES sur STM32](docs/stm32-aifes.md)
+3. Reconstruire le design Vivado et lancer le test BRAM ou le benchmark dans Vitis. [ZedBoard](docs/reproduction-fpga.md)
 
-Construire et flasher le projet [EMBEDDED](EMBEDDED/) avec STM32CubeIDE.
-Brancher le port série ST-LINK et, depuis la racine du dépôt, exécuter :
-
-```sh
-python -m pip install numpy pyserial
-python -m serial.tools.list_ports
-python -u Connection_AIfES.py --port /dev/cu.usbmodemXXXX --count 100
-```
-
-Remplacer le port par celui de la carte. Le script utilise les fichiers de
-test MNIST du dépôt, affiche la classe attendue et la classe reçue et produit
-un rapport JSON. Les paramètres de conversion figurent dans
-[manifest.json](aifes_artifacts/manifest.json). Les mesures sur 10 000 images
-du [rapport numérique](aifes_artifacts/numerical_validation.json) ont été
-faites sur PC.
-
-## Test ZedBoard
-
-Les outils utilisés sont Vivado et Vitis Unified 2024.2. Le Cortex-A9 utilise
-un domaine `standalone`. Le flot est **bitstream + XSA → plateforme Vitis →
-application de test**, avec sortie UART à 115200 bauds. Les sources de cette
-partie sont à placer sous `FPGA/` lors de l'import décrit dans la
-[procédure de reproduction](docs/reproduction-fpga.md).
-
-Une fois l'application UART chargée sur la ZedBoard, fermer le terminal
-série et lancer le script Python depuis la racine du dépôt. Remplacer
-`COM5` par le port de la carte.
-
-```sh
-python -m pip install numpy pyserial
-python -m serial.tools.list_ports
-python -u Connection_AIfES_ZedBoard.py --port COM5 --count 100
-```
-
-Le script centre les pixels déjà normalisés, envoie l'image à la carte et
-compare la classe renvoyée au label MNIST. Les résultats sont conservés
-dans `test-zedboard-*.json`.
+Le MLP suit l’architecture **784 → 512 → 256 → 128 → 64 → 10**. Les deux versions AIfES utilisent le même modèle entraîné. [TFLite](aifes_artifacts/5dense-mnist-10class-finetuned.tflite) · [Script de conversion](tools/export_mnist_weights.py)
