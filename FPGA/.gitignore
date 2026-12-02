@@ -1,0 +1,6 @@
+compile_commands.json
+**/fp_add_f32/*
+!**/fp_add_f32/*.xci
+**/fp_mul_f32/*
+!**/fp_mul_f32/*.xci
+/bench_timer.h
