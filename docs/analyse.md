@@ -19,6 +19,8 @@ firmware. La calibration du Q7 a utilisé 4 096 images du jeu
 d'entraînement. Le [manifeste](../aifes_artifacts/manifest.json) fixe la
 provenance du modèle, la révision AIfES et le prétraitement.
 
+Sur les firmwares complets reconstruits, la Flash passe de 655 432 octets pour le MLP Cube.AI déjà compressé à 618 644 octets pour AIfES Q7, soit une baisse de 5,6 %. La RAM statique avec réserve passe de 14 440 à 16 300 octets. [Mesures mémoire](validation.md#mémoire-des-firmwares-stm32)
+
 La DDR de la ZedBoard permet de conserver les paramètres F32 d'origine.
 La version Cortex-A9 sert de référence pour évaluer le déport en PL à
 format numérique comparable. Elle permet de distinguer les effets de
@@ -34,6 +36,8 @@ les formats sous les mêmes conditions.
 Sur STM32, le test UART a porté sur les 100 premières images, avec
 100 bonnes classes et une égalité des scores Q7 avec la référence C sur PC.
 [Résultats sur PC](../aifes_artifacts/numerical_validation.json)
+
+Le [notebook](../emnist.ipynb) affiche 97,77 % sur son jeu de test rééquilibré à 892 images par chiffre, soit 8 920 images. Les mesures PC ci-dessus utilisent le jeu MNIST complet de 10 000 images.
 
 ## Quel calcul déporter
 
@@ -51,7 +55,7 @@ la succession des couches et applique les ReLU et la softmax d'AIfES.
 | Étape | Question vérifiée |
 |---|---|
 | Neurone F32 en simulation | Le produit et l'addition s'enchaînent-ils correctement malgré la latence des IP ? |
-| Couche `2 → 2` sur la ZedBoard | Le logiciel envoie-t-il les bons mots via AXI et récupère-t-il les deux flottants calculés ? |
+| Couche `2 → 2` sur la ZedBoard | Le logiciel envoie-t-il les bons mots via AXI et récupère-t-il les deux flottants calculés ? [Programme de test](../FPGA/vitis/examples/dense_f32_axi_test.c) |
 | Couche `784 → 512` en simulation, un neurone | Les compteurs parcourent-ils bien toutes les entrées et les sorties, jusqu'au dernier poids ? |
 | Moteur à huit neurones en simulation | Le moteur lit-il la BRAM au bon cycle et écrit-il seulement les sorties demandées, y compris pour un groupe de deux ? |
 | BRAM partagée sur carte | Le test synthétique renvoie 3,0 et 5,5 aux emplacements des résultats. |
@@ -59,7 +63,7 @@ la succession des couches et applique les ReLU et la softmax d'AIfES.
 | MNIST hybride par Python et UART | 100 bonnes classes sur les 100 premières images, comme la référence F32 sur PC pour le même lot. Ce test vérifie les classes renvoyées par la carte. |
 
 L’essai UART du 30 novembre 2026 couvre les indices MNIST 0 à 99.
-Son JSON d’origine reste à joindre. La référence F32 sur PC reconnaît
+La référence F32 sur PC reconnaît
 975 des 1 000 premières images et 9 780 des 10 000. Le résultat sur 100
 images dépend donc du lot choisi.
 
@@ -74,10 +78,9 @@ motive la mise en parallèle des sorties.
 Le moteur à huit neurones travaille sur **huit sorties d'une même couche
 en parallèle**, en partageant une entrée `x[i]`. Chaque neurone conserve
 l'ordre des produits et ajoute le biais à la fin, comme la fonction F32
-AIfES. Huit blocs représentent environ **32 DSP** sur les **220** du
-XC7Z020, par extrapolation de quatre DSP par neurone dans les rapports
-de synthèse séparés. Cela exclut les ressources du reste du design et
-ne remplace pas le rapport d'utilisation après implémentation.
+AIfES. La synthèse séparée des IP d'addition et de multiplication
+donnait deux DSP chacune, soit quatre DSP par neurone. Le design final
+routé utilise **32 DSP sur 220**. [Utilisation et timing](validation.md#implémentation-fpga-finale)
 La dernière couche produit dix sorties et demande deux groupes, de
 huit et de deux. Ce cas a été couvert en simulation.
 

@@ -13,6 +13,16 @@ La matrice se réfère à **EmbeddedAI.pdf** et **ProjetAIfES.pdf**, les deux su
 
 La diapo 23 représente dix scores F32 sur UART. Le fichier d’appui `code-post-process.txt` fourni pour l’exercice transmet dix scores convertis en octets, comme le code Cube.AI du dépôt. Le format testé et ses limites sont précisés dans le [guide CubeIDE](stm32-cubeai.md).
 
+## Réponses UART par image
+
+Les trois déploiements classent les chiffres de 0 à 9. Les tailles ci-dessous concernent la réponse à une image, après la synchronisation.
+
+| Firmware | Réponse | Taille |
+|---|---|---:|
+| [STM32Cube.AI](stm32-cubeai.md) | Dix scores codés en octets | 10 octets |
+| [AIfES Q7 sur STM32](stm32-aifes.md) | Un statut et dix scores codés en octets avec un décalage de 128 | 11 octets |
+| [AIfES F32 hybride sur ZedBoard](reproduction-fpga.md#test-uart-avec-python) | Un statut et l’indice prédit | 2 octets |
+
 ## Mémoire des firmwares STM32
 
 Les trois ELF ont été reconstruits à partir des sources, avec ARM GCC 12.2.1 / newlib nano, les configurations Debug et le linker STM32 du dépôt. La Flash est estimée par les sections `text + data`. La RAM ci-dessous correspond à `data + bss`, avec 4 096 octets réservés au tas et à la pile.
@@ -28,9 +38,27 @@ Les trois ELF ont été reconstruits à partir des sources, avec ARM GCC 12.2.1 
 - **Cube.AI.** Le log donne les sorties des 100 premières images, avec trois erreurs aux indices 33, 49 et 65 à partir de zéro. Le CNN H5 a aussi été exécuté sur PC à partir de ses couches et poids, avec 9 635 bonnes classes sur 10 000.
 - **AIfES.** Le [test hôte](../tools/verify_aifes_q7.py) recompile le C versionné et vérifie les dix scores sur chacune des 10 000 images. Il contrôle ensuite les valeurs enregistrées sur STM32. Le [rapport F32/Q7](../aifes_artifacts/numerical_validation.json) détaille les comparaisons de précision sous le même prétraitement.
 - **RTL et intégration Zynq.** Les cinq bancs SystemVerilog du projet ont été rejoués dans Icarus avec des modèles comportementaux F32. Les résultats couvrent notamment les 512 sorties de la première couche et le groupe final de deux neurones. Le test BRAM a donné 3,0 et 5,5 sur la ZedBoard. Le benchmark sur carte valide les 122 groupes, la classe et la tolérance entre les scores des deux modes. [Bancs de simulation](../FPGA/vivado/AiEfs/AiEfs.srcs/sim_1/new/) · [Benchmark](benchmark-zedboard.txt)
-- **Jeu MNIST sur ZedBoard.** L’essai UART du 30 novembre 2026 a donné 100/100 sur les 100 premières images. Le [client UART](../Connection_AIfES_ZedBoard.py) permet de rejouer le test. Le JSON d’origine reste à joindre au dépôt.
+- **Jeu MNIST sur ZedBoard.** L’essai UART du 30 novembre 2026 a donné 100/100 sur les 100 premières images. Le [client UART](../Connection_AIfES_ZedBoard.py) permet de rejouer le test. [Copie de la sortie JSON conservée lors de l’essai](preuves/test-zedboard-20261130T151737Z-copie.json).
+
+## Implémentation FPGA finale
+
+Les rapports Vivado du 3 décembre 2026 portent sur le design BRAM final
+routé pour le XC7Z020 de la ZedBoard.
+
+| Ressource | Utilisée | Disponible | Occupation |
+|---|---:|---:|---:|
+| LUT | 6 797 | 53 200 | 12,78 % |
+| Registres | 9 774 | 106 400 | 9,19 % |
+| Tuiles BRAM | 8 | 140 | 5,71 % |
+| DSP | 32 | 220 | 14,55 % |
+
+Les contraintes temporelles du design sont satisfaites. Le WNS vaut
+**+1,391 ns**, le WHS **+0,017 ns**, et les sommes des marges négatives
+de setup et de hold sont nulles. Les contrôles d'horloge et de
+contraintes internes comptent chacun zéro endpoint signalé.
+[Utilisation après routage](preuves/zedboard-utilization.rpt) · [Timing après routage](preuves/zedboard-timing.rpt)
 
 ## Contrôles de clôture
 
 1. Rejouer [la version CNN Cube.AI](stm32-cubeai.md#rejouer-les-essais-cubeai) et joindre son JSON UART. Le benchmark du MLP reste la mesure de la seconde génération.
-2. Relancer le [flot ZedBoard depuis un clone](reproduction-fpga.md) et conserver les rapports Vivado d’utilisation et de timing. Joindre le rapport UART ZedBoard produit sur carte.
+2. Rejouer le [flot ZedBoard depuis un clone](reproduction-fpga.md).

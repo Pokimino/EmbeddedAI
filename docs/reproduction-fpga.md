@@ -6,6 +6,7 @@ La cible est une ZedBoard avec un Zynq-7020 `xc7z020clg484-1`. Le projet a été
 |---|---|
 | [AiEfs.xpr](../FPGA/vivado/AiEfs/AiEfs.xpr) et `AiEfs.srcs` | Projet Vivado, block design, configurations des IP et bancs de simulation. Le block design final utilise `dense_tile_ip`. |
 | [ip_repo](../FPGA/vivado/ip_repo/) | Packages de la démonstration dense 2×2 et du moteur BRAM. Les deux déclarent leurs IP flottantes via des fichiers `.xci`. |
+| [dense_f32_axi_test.c](../FPGA/vitis/examples/dense_f32_axi_test.c) | Programme du premier essai 2×2 sur carte. Utiliser le montage de démonstration avec l’IP AXI-Lite 2×2 et ses registres à la base 0x43C00000. |
 | [dense_tile_bram_test](../FPGA/vitis/dense_tile_bram_test/) | Test programmé depuis le Cortex-A9. `src/UserConfig.cmake` référence `../test.c`. |
 | [aifes_arm](../FPGA/vitis/aifes_arm/) | MLP F32 AIfES, pilote PS–PL et application de benchmark. Le point d’entrée actif est `src/main.c`, configuré à `-O2`. |
 | [main_zedboard_uart.c](../FPGA/vitis/aifes_arm/examples/main_zedboard_uart.c) | Point d’entrée alternatif pour tester des images envoyées par Python. |
