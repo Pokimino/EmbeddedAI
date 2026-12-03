@@ -1,21 +1,18 @@
 # EmbeddedAI — MNIST on STM32 and ZedBoard
 
-For this project at Mines Saint-Étienne, I started with the course CNN in STM32Cube.AI, then ran a five-layer MLP on the STM32L4R9. I used the same MLP for the AIfES Q7 port and the F32 implementation on ZedBoard.
+I started with the course CNN in STM32Cube.AI, then ran a five-layer MLP on the STM32L4R9. The original FP32 parameters exceeded the STM32’s 2 MiB of internal flash, so I used AIfES Q7 on that board. On ZedBoard I kept FP32 for both the Cortex-A9 and FPGA runs, using the same model and inputs.
 
 ## ARM and FPGA
 
-I built a SystemVerilog dense engine around AMD floating-point IP on the Zynq-7020. It calculates up to eight outputs in parallel and runs each of the five dense layers. The Cortex-A9 starts it over AXI-Lite and exchanges data through dual-port BRAM. [RTL and testbenches](../FPGA/vivado/AiEfs/AiEfs.srcs/) · [Packaged IP](../FPGA/vivado/ip_repo/dense_tile_ip_1_0/)
+I first tested a floating-point neuron and a 2×2 layer over AXI-Lite. I then built an eight-lane SystemVerilog engine to run each of the five dense layers. The Cortex-A9 starts the engine over AXI-Lite and exchanges data through dual-port BRAM. It still runs the AIfES graph, ReLU and softmax. [RTL and testbenches](../FPGA/vivado/AiEfs/AiEfs.srcs/) · [Packaged IP](../FPGA/vivado/ip_repo/dense_tile_ip_1_0/) · [BRAM driver](../FPGA/vitis/aifes_arm/src/dense_tile_bram.c)
 
-The C driver plugs into AIfES at the dense layer’s `linear` function. The Cortex-A9 still runs the graph, ReLU and softmax. [AIfES integration](../FPGA/vitis/aifes_arm/src/mnist_f32.c) · [BRAM driver](../FPGA/vitis/aifes_arm/src/dense_tile_bram.c)
+## What I measured
 
-## Board tests
-
-| Measurement | Result |
+| Board test | Result |
 |---|---|
-| Q7 STM32 UART, first 100 MNIST images | 100 correct classes and 100 exact score-vector matches against the host C backend |
-| ZedBoard F32, 20 runs per mode on the same image | 31.260 ms Cortex-A9 only · 276.767 ms Cortex-A9 + FPGA |
-| Hybrid profiling | 94.5% of the measured time spent in the BRAM load loop |
+| Q7 on STM32, first 100 MNIST images over UART | 100 correct classes and 100 exact score-vector matches with the host C implementation |
+| FP32 on ZedBoard, same image and 20 runs per mode | 31.260 ms on ARM · 276.767 ms on ARM + FPGA |
 
-I measured both ZedBoard modes in the same application, with UART outside the timed section. The ARM makes 122 BRAM loads per image. That loop accounts for most of the hybrid runtime. [Benchmark log](benchmark-zedboard.txt) · [Technical analysis](analyse.md)
+The hybrid run took 8.85 times as long in this test. I timed the load, wait and read stages separately to see where the extra time went. The Cortex-A9 fills the BRAM 122 times per image, and the load loop takes 94.5% of the profiled runtime. I would start by measuring that copy on its own and then testing burst transfers. [Benchmark log](benchmark-zedboard.txt) · [Design notes](analyse.md) · [FPGA implementation reports](validation.md#implémentation-fpga-finale)
 
 [French README and build guides](../README.md)
