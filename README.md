@@ -1,6 +1,6 @@
 # EmbeddedAI — MNIST sur STM32 et ZedBoard
 
-Projet d’IA embarquée de Youssef Zaimi (Pokimino) à Mines Saint-Étienne.
+Projet d’IA embarquée de Youssef Zaimi à Mines Saint-Étienne.
 
 J’ai commencé sous CubeIDE avec le CNN du cours, puis j’ai porté le MLP sur STM32L4R9. Pour faire tenir ses paramètres en Flash avec AIfES, je suis passé au Q7. Sur ZedBoard, j’ai gardé le F32 et les mêmes poids pour comparer l’inférence sur Cortex-A9 à celle avec les couches denses sur le FPGA.
 
